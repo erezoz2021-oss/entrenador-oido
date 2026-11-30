@@ -57,6 +57,9 @@
   .estado { min-height: 3.4em; font-size: 1.02rem; color: var(--muted); margin-bottom: 12px;
     display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 2px; }
   .estado.ok { color: var(--ok); } .estado.bad { color: var(--bad); }
+  .canto-msg { text-align: center; margin: 4px 0 8px; font-size: 1rem; }
+  .canto-msg.ok { color: var(--ok); } .canto-msg.bad { color: var(--bad); }
+  .canto-msg small { display: block; color: var(--muted); font-size: .85rem; }
   .estado b { font-size: 1.5rem; color: inherit; }
   .estado .grande { font-size: 2.3rem; color: var(--text); font-weight: 700; }
   .estado small { font-size: .85rem; color: var(--muted); }
@@ -377,18 +380,20 @@
 
   <section class="card stage" data-vista="practicar" data-modo="grados notas acordes intervalos" aria-live="polite" hidden>
     <div class="estado" id="pEstado">Pulsa «Empezar» cuando estés listo.</div>
+    <div class="canto-msg" id="pCantoMsg" hidden></div>
     <div class="visual" id="pVisual" data-modo="grados acordes"><div class="pasos"></div><div class="tecl"></div></div>
     <div id="pGrados" data-modo="grados"></div>
     <div id="pTeclado" data-modo="notas"></div>
     <div id="pAcordes" data-modo="acordes"></div>
     <div id="pIntervalos" data-modo="intervalos"></div>
     <div class="acciones">
+      <button class="btn primario" id="pCantar" hidden>🎤 Cantar</button>
       <button class="btn primario" id="pSiguiente">Empezar</button>
       <button class="btn" id="pReferencia" hidden>Do de referencia</button>
       <button class="btn" id="pRepetir" hidden>Repetir</button>
     </div>
     <div id="pFicha" class="izq" hidden></div>
-    <p class="ayuda" data-modo="notas">Teclado: A W S E D F T G Y H U J (como un piano) o 1–7 · Espacio = siguiente · R = repetir · Q = Do de referencia</p>
+    <p class="ayuda" data-modo="notas">Teclado: A W S E D F T G Y H U J (como un piano) o 1–7 · Espacio = siguiente · R = repetir · Q = Do de referencia · M = cantar</p>
     <p class="ayuda" data-modo="grados">Teclado: 1–7 = grado · Espacio = siguiente · R = repetir la nota · C = repetir la cadencia</p>
     <p class="ayuda" data-modo="acordes">Teclado: 1–7 para responder (en el orden de los botones) · Espacio = siguiente · R = repetir el acorde · C = repetir la cadencia</p>
     <p class="ayuda" data-modo="intervalos">Teclado: 1–9 para responder (en el orden de los botones) · Espacio = siguiente · R = repetir</p>
@@ -1748,7 +1753,7 @@ async function siguiente() {
   const id = j.sel.elegir(j.activos(), prev && j.vecino && j.activos().includes(prev) ? k => j.vecino(prev, k) : null);
   pNota = j.sonido(id, pNota); pConReferencia = false; pInicio = Date.now();
   if (!esLibre()) pintarAvisoPlan();   // muestra el botón de pausa
-  pComparar = null; pRespondida = true; pintarPractica(); $("pFicha").hidden = true;
+  pComparar = null; pRespondida = true; pintarPractica(); $("pFicha").hidden = true; limpiarCanto();
   ["pRepetir", "pReferencia", "pSiguiente"].forEach(x => $(x).hidden = true);
   const funcional = estado.modo === "grados" || estado.modo === "acordes";
   // en grados y acordes no hay borrador: la cadencia en la tonalidad de la pregunta hace de referencia
@@ -1856,9 +1861,65 @@ function responder(id) {
   $("pReferencia").hidden = !((estado.modo === "notas" && ajustes.referencia) || pNota.tipo === "grado" || pNota.tipo === "acgrado");
   $("pSiguiente").hidden = false; $("pSiguiente").textContent = "Siguiente";
   pintarAvisoPlan();
-  if (ok) { const mia = ficha; setTimeout(() => { if (mia === ficha && estado.vista === "practicar") siguiente(); }, Math.max(espera_ok, avance || sesionFin ? 4000 : 0)); }
+  // Absoluto: aciertes o no, motivo + nota sola y a cantar (el paso a la siguiente lo da el canto)
+  if (estado.modo === "notas" && pNota.tipo === "nota") cicloCanto(pNota, !ok);
+  else if (ok) { const mia = ficha; setTimeout(() => { if (mia === ficha && estado.vista === "practicar") siguiente(); }, Math.max(espera_ok, avance || sesionFin ? 4000 : 0)); }
 }
+// ----- Absoluto → Practicar: tras responder suena el motivo (si lo tiene) y la nota sola, y se canta -----
+let pCanto = null;   // { en, mia }: la nota que toca cantar en esta pregunta
+function msgCanto(html, clase = "") { const e = $("pCantoMsg"); e.innerHTML = html; e.className = "canto-msg " + clase; e.hidden = !html; }
+function limpiarCanto() { pCanto = null; $("pCantar").hidden = true; msgCanto(""); }
+async function cicloCanto(s, trasFallo) {
+  const mia = ficha;
+  limpiarCanto();
+  if (trasFallo) { await espera(2200); if (mia !== ficha) return; }   // al fallar ya está sonando la nota
+  if (MOTIVOS[s.en]) { const d = tocarMotivo(s.en); await espera((d + 0.8) * 1000); if (mia !== ficha) return; }
+  tocar(s); await espera(1800); if (mia !== ficha) return;
+  pCanto = { en: s.en, mia };
+  $("pCantar").textContent = "🎤 Cantar"; $("pCantar").hidden = false;
+}
+async function cantarPractica() {
+  if (!pCanto || pCanto.mia !== ficha) return;
+  const mia = ficha, en = pCanto.en;
+  pararTodo();
+  try { await abrirMicro(); }
+  catch (e) {
+    return msgCanto(e.message === "sin-soporte" ? "El micrófono solo funciona abriendo la app desde su dirección web (https)."
+      : "No hay permiso para usar el micrófono. Actívalo en los ajustes del navegador.", "bad");
+  }
+  if (mia !== ficha) return pararMicro();
+  $("pCantar").hidden = true;
+  msgCanto("🎤 Escuchando… mantén la nota.");
+  const sr = getCtx().sampleRate, tonos = [], inicio = performance.now();
+  const t = setInterval(() => {
+    if (mia !== ficha || !micro) { clearInterval(t); pararMicro(); return; }
+    micro.an.getFloatTimeDomainData(micro.buf);
+    const { f } = detectarTono(micro.buf, sr);
+    if (f) tonos.push(f);
+    if (tonos.length >= 22 || performance.now() - inicio > 8000) { clearInterval(t); pararMicro(); evaluarCantoPractica(tonos, en, mia); }
+  }, 45);
+}
+function evaluarCantoPractica(tonos, en, mia) {
+  if (mia !== ficha) return;
+  const otraVez = () => { $("pCantar").textContent = "🎤 Cantar otra vez"; $("pCantar").hidden = false; };
+  if (tonos.length < 10) { msgCanto("No te he oído bien. Acércate al micrófono y canta un poco más fuerte.", "bad"); return otraVez(); }
+  const est = tonos.slice(Math.floor(tonos.length * 0.3)).sort((a, b) => a - b), f = est[Math.floor(est.length / 2)];
+  const midi = 69 + 12 * Math.log2(f / 440), red = Math.round(midi), cents = Math.round((midi - red) * 100);
+  const cantada = NOTAS[((red % 12) + 12) % 12].en, octCant = Math.floor(red / 12) - 1;
+  const desv = `${cents >= 0 ? "+" : "−"}${Math.abs(cents)} cents`;
+  if (cantada === en) {
+    msgCanto(`🎤 <b>✓ Bien cantada: ${nombre(cantada)}${octCant}</b><small>${desv}</small>`, "ok");
+    setTimeout(() => { if (mia === ficha && estado.vista === "practicar") siguiente(); }, 1600);
+  } else {
+    msgCanto(`🎤 <b>✗ Cantaste ${nombre(cantada)}${octCant}, era ${nombre(en)}</b><small>${desv} · suena la correcta en tu registro</small>`, "bad");
+    const m = enTuRegistro(POR_EN[en].pc, midi);
+    tocar({ tipo: "nota", en, oct: desdeMidi(m).oct, timbre: "piano" });
+    otraVez();
+  }
+}
+$("pCantar").onclick = cantarPractica;
 function pausarPractica() {
+  limpiarCanto();
   pintarPractica();
   if (!pNota) return;
   pPausada = true;
@@ -2611,6 +2672,7 @@ document.addEventListener("keydown", e => {
     else if (k === " " || k === "enter") { e.preventDefault(); if (!$("pSiguiente").hidden) siguiente(); }
     else if (k === "r" && pNota && !pRespondida) tocar(pNota.cad ? { ...pNota, cad: false } : pNota);
     else if ((k === "q" || k === "c") && !$("pReferencia").hidden) tocarReferencia();
+    else if (k === "m" && !$("pCantar").hidden) cantarPractica();
   } else if (estado.vista === "cantar" && (k === " " || k === "enter")) {
     e.preventDefault();
     if (!$("cCantar").hidden) cantar(); else if (!$("cSiguiente").hidden) siguienteCanto();
