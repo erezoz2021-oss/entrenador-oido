@@ -393,7 +393,7 @@
       <button class="btn" id="pRepetir" hidden>Repetir</button>
     </div>
     <div id="pFicha" class="izq" hidden></div>
-    <p class="ayuda" data-modo="notas">Teclado: A W S E D F T G Y H U J (como un piano) o 1–7 · Espacio = siguiente · R = repetir · Q = Do de referencia · M = cantar</p>
+    <p class="ayuda" data-modo="notas">Teclado: A W S E D F T G Y H U J (como un piano) o 1–7 · Espacio = siguiente · R = repetir · Q = Do de referencia</p>
     <p class="ayuda" data-modo="grados">Teclado: 1–7 = grado · Espacio = siguiente · R = repetir la nota · C = repetir la cadencia</p>
     <p class="ayuda" data-modo="acordes">Teclado: 1–7 para responder (en el orden de los botones) · Espacio = siguiente · R = repetir el acorde · C = repetir la cadencia</p>
     <p class="ayuda" data-modo="intervalos">Teclado: 1–9 para responder (en el orden de los botones) · Espacio = siguiente · R = repetir</p>
@@ -1868,6 +1868,7 @@ function responder(id) {
 // ----- Absoluto → Practicar: tras responder suena el motivo (si lo tiene) y la nota sola, y se canta -----
 let pCanto = null;   // { en, mia }: la nota que toca cantar en esta pregunta
 function msgCanto(html, clase = "") { const e = $("pCantoMsg"); e.innerHTML = html; e.className = "canto-msg " + clase; e.hidden = !html; }
+const ES_MOVIL = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
 function limpiarCanto() { pCanto = null; $("pCantar").hidden = true; msgCanto(""); }
 async function cicloCanto(s, trasFallo) {
   const mia = ficha;
@@ -1875,6 +1876,8 @@ async function cicloCanto(s, trasFallo) {
   if (trasFallo) { await espera(2200); if (mia !== ficha) return; }   // al fallar ya está sonando la nota
   if (MOTIVOS[s.en]) { const d = tocarMotivo(s.en); await espera((d + 0.8) * 1000); if (mia !== ficha) return; }
   tocar(s); await espera(1800); if (mia !== ficha) return;
+  // en el ordenador no se canta (solo en el móvil): al acertar pasa sola, al fallar con «Siguiente»
+  if (!ES_MOVIL) { if (!trasFallo && estado.vista === "practicar") siguiente(); return; }
   pCanto = { en: s.en, mia };
   $("pCantar").textContent = "🎤 Cantar"; $("pCantar").hidden = false;
 }
@@ -1885,6 +1888,7 @@ async function cantarPractica() {
   try { await abrirMicro(); }
   catch (e) {
     return msgCanto(e.message === "sin-soporte" ? "El micrófono solo funciona abriendo la app desde su dirección web (https)."
+      : e.name === "NotFoundError" ? "No se ha encontrado ningún micrófono. Pulsa «Siguiente» para seguir."
       : "No hay permiso para usar el micrófono. Actívalo en los ajustes del navegador.", "bad");
   }
   if (mia !== ficha) return pararMicro();
